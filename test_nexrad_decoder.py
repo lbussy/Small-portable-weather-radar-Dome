@@ -95,6 +95,26 @@ assert split_velocity == [gate for gate in velocity if gate["range"] <= 1.5]
 assert len(split_spectrum) == 4 and split_spectrum[0] == {"az": 90.0, "range": 1.25, "width_mps": 2}
 assert n._rotation_alert(split_doppler, 15)
 
+# Use different cuts, gate widths, and beam spacing to catch accidental
+# reuse of reflectivity or velocity geometry for spectrum width.
+velocity_only = make_cut(2, 0.483, ("VEL",))
+spectrum_only = make_cut(3, 0.49, ("VEL",))
+for radial in velocity_only:
+    radial["header"]["az_spacing"] = 0.5
+    radial["moments"]["VEL"] = {**radial["moments"]["VEL"], "gate_width_km": 0.125}
+for radial, width in zip(spectrum_only, (0.5, 1.0)):
+    radial["header"]["az_spacing"] = 1.0
+    radial["moments"]["SW"] = {**radial["moments"].pop("VEL"), "gate_width_km": width}
+geometry = {}
+n._build_products(surveillance + velocity_only + spectrum_only, 30, doppler_gate_spacing=geometry)
+assert geometry == {
+    "velocity": {"spacing": (0.125, 0.5), "overrides": []},
+    "spectrum_width": {"spacing": (0.5, 1.0), "overrides": [(91.0, 1.0, 1.0)]},
+}
+assert n._gate_spacing([{"header": {}, "moments": {"VEL": {"gate_width_km": 0.25}}}], "VEL") == {
+    "spacing": (0.25, 1.0), "overrides": [],
+}
+
 # A later low sweep must not be substituted when the adjacent cut is at a
 # different tilt or when the intervening cut is missing from the volume.
 higher = make_cut(2, 0.9, ("VEL",))

@@ -393,16 +393,16 @@ def _decode_message1(buf: bytes, start: int, end: int):
             "moments": moments}
 
 
-def _reflectivity_gate_spacing(sweep):
+def _gate_spacing(sweep, moment, alternate=None):
     """Share the usual [range km, azimuth degrees] pair across the sweep."""
     spacing_by_azimuth = {}
     for radial in sweep:
-        ref = radial["moments"].get("REF") or radial["moments"].get("REFH")
-        if ref:
+        block = radial["moments"].get(moment) or radial["moments"].get(alternate)
+        if block:
             header = radial["header"]
             az = round(float(header.get("az_angle", 0.0)) % 360.0, 2)
             # Message 1 uses legacy one-degree sampling and has no spacing code.
-            spacing_by_azimuth[az] = (ref["gate_width_km"], header.get("az_spacing", 1.0))
+            spacing_by_azimuth[az] = (block["gate_width_km"], header.get("az_spacing", 1.0))
     if not spacing_by_azimuth:
         return None
 
@@ -452,7 +452,7 @@ def _doppler_gates(sweep, moment, value_key, max_range_km):
     return gates
 
 
-def _build_products(radials, max_range_km, *, sweep_scans=None):
+def _build_products(radials, max_range_km, *, sweep_scans=None, doppler_gate_spacing=None):
     if not radials:
         return [], [], [], [], None, None, []
     # Prefer the lowest elevation cut for the main PPI. This mirrors what a
@@ -520,6 +520,11 @@ def _build_products(radials, max_range_km, *, sweep_scans=None):
 
     velocity = _doppler_gates(velocity_sweep, "VEL", "velocity_mps", max_range_km)
     spectrum = _doppler_gates(spectrum_sweep, "SW", "width_mps", max_range_km)
+    if doppler_gate_spacing is not None:
+        doppler_gate_spacing.update(
+            velocity=_gate_spacing(velocity_sweep, "VEL"),
+            spectrum_width=_gate_spacing(spectrum_sweep, "SW"),
+        )
     if sweep_scans is not None:
         sweep_scans.update(
             reflectivity=_sweep_scan(sweep, "REF", "REFH"),
@@ -653,8 +658,9 @@ def _nexrad_worker_loop(site, poll_seconds, max_range_km, out_queue, stop_event)
                 site_metadata = {}
                 radials = decode_level2(raw, max_range_km, site_metadata=site_metadata)
                 sweep_scans = {}
+                doppler_gate_spacing = {}
                 returns, velocity, spectrum, dual, el_num, sweep, velocity_sweep = _build_products(
-                    radials, max_range_km, sweep_scans=sweep_scans)
+                    radials, max_range_km, sweep_scans=sweep_scans, doppler_gate_spacing=doppler_gate_spacing)
                 if not sweep:
                     raise RuntimeError("NEXRAD volume contained no decodable Message 31/1 radial sweep")
 
@@ -690,7 +696,8 @@ def _nexrad_worker_loop(site, poll_seconds, max_range_km, out_queue, stop_event)
                         "vcp": next((r["header"]["vcp"] for r in radials if r["header"].get("vcp")), None),
                         "products": sweep_scans,
                     },
-                    "reflectivity_gate_spacing": _reflectivity_gate_spacing(sweep),
+                    "reflectivity_gate_spacing": _gate_spacing(sweep, "REF", "REFH"),
+                    "doppler_gate_spacing": doppler_gate_spacing,
                     "last_scan_utc": datetime.now(timezone.utc).isoformat(),
                     "_nexrad_reflectivity": {
                         "volume_file": name,

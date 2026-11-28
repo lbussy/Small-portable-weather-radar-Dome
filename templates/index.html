@@ -839,7 +839,11 @@
             document.getElementById('lblVcp').textContent = data.radar_scan?.vcp ?? '—';
         }
 
-        function addReflectivityCell(path, angle, range, rangeSpacing, azimuthSpacing) {
+        const GATE_CELL_BATCH_SIZE = 256;
+
+        function addGateCell(paths, color, angle, range, rangeSpacing, azimuthSpacing) {
+            if (!paths.has(color)) paths.set(color, new Path2D());
+            const path = paths.get(color);
             const pixelsPerKm = rMax / MAX_RANGE_KM;
             const inner = Math.max(0, range - rangeSpacing / 2) * pixelsPerKm;
             const outer = Math.min(MAX_RANGE_KM, range + rangeSpacing / 2) * pixelsPerKm;
@@ -853,10 +857,10 @@
             path.closePath();
         }
 
-        function fillReflectivityCells(paths) {
+        function fillGateCells(context, paths) {
             for (const [color, path] of paths) {
-                reflectivityCtx.fillStyle = color;
-                reflectivityCtx.fill(path);
+                context.fillStyle = color;
+                context.fill(path);
             }
             paths.clear();
         }
@@ -879,11 +883,10 @@
                     const color = colorFromStrength(strength);
                     const [rangeSpacing, azimuthSpacing] = spacingOverrides.get(az) ?? geometry.spacing ?? [];
                     if (rangeSpacing > 0 && azimuthSpacing > 0) {
-                        if (!paths.has(color)) paths.set(color, new Path2D());
-                        addReflectivityCell(paths.get(color), angle, range, rangeSpacing, azimuthSpacing);
+                        addGateCell(paths, color, angle, range, rangeSpacing, azimuthSpacing);
                         // Bound the canvas fill work for large volumes.
-                        if (++cellsInBatch === 256) {
-                            fillReflectivityCells(paths);
+                        if (++cellsInBatch === GATE_CELL_BATCH_SIZE) {
+                            fillGateCells(reflectivityCtx, paths);
                             cellsInBatch = 0;
                         }
                     } else {
@@ -894,7 +897,7 @@
                         reflectivityCtx.fill();
                     }
                 }
-                fillReflectivityCells(paths);
+                fillGateCells(reflectivityCtx, paths);
                 cachedReflectivityVolume = volume;
             }
             ctx.drawImage(reflectivityCache, 0, 0);
@@ -982,6 +985,10 @@
             const volume = data.volume_file || gates;
             if (cachedDopplerVolume !== volume || cachedDopplerProduct !== product) {
                 const {field, color} = dopplerProducts[product];
+                const geometry = data.doppler_gate_spacing?.[product];
+                const spacingOverrides = new Map(geometry?.overrides?.map(([az, ...spacing]) => [az, spacing]));
+                const paths = new Map();
+                let cellsInBatch = 0;
                 dopplerCtx.clearRect(0, 0, dopplerCache.width, dopplerCache.height);
                 for (const gate of gates) {
                     const {az, range} = gate;
@@ -991,10 +998,21 @@
                     const fill = color(value);
                     if (!fill) continue;
                     const angle = (az - 90) * Math.PI / 180;
-                    const radius = range * rMax / MAX_RANGE_KM;
-                    dopplerCtx.fillStyle = fill;
-                    dopplerCtx.fillRect(cx + radius * Math.cos(angle) - 1, cy + radius * Math.sin(angle) - 1, 2, 2);
+                    const [rangeSpacing, azimuthSpacing] = spacingOverrides.get(az) ?? geometry?.spacing ?? [];
+                    if (rangeSpacing > 0 && azimuthSpacing > 0) {
+                        addGateCell(paths, fill, angle, range, rangeSpacing, azimuthSpacing);
+                        if (++cellsInBatch === GATE_CELL_BATCH_SIZE) {
+                            fillGateCells(dopplerCtx, paths);
+                            cellsInBatch = 0;
+                        }
+                    } else {
+                        const radius = range * rMax / MAX_RANGE_KM;
+                        dopplerCtx.fillStyle = fill;
+                        dopplerCtx.fillRect(
+                            cx + radius * Math.cos(angle) - 1, cy + radius * Math.sin(angle) - 1, 2, 2);
+                    }
                 }
+                fillGateCells(dopplerCtx, paths);
                 cachedDopplerVolume = volume;
                 cachedDopplerProduct = product;
             }
