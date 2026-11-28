@@ -1035,13 +1035,13 @@
             }
             if (latestData && !reflectivityLegend?.hidden) {
                 const data = applyReflectivityCutoff(latestData);
-                const colorFromStrength = data.source === 'NEXRAD' ? getNexradReflectivityColor : getColorFromStrength;
 
                 const pointReturns = drawNexradReflectivityCells(data) ? [] : data.returns;
                 pointReturns.forEach(pt => {
                     let angleRad       = (pt[0] - 90) * Math.PI / 180.0;
                     let distancePixels = (pt[1] / MAX_RANGE_KM) * rMax;
-                    ctx.fillStyle = colorFromStrength(pt[2]);
+                    ctx.fillStyle = data.source === 'NEXRAD'
+                        ? getNexradReflectivityColor(pt[2]) : getColorFromStrength(pt[2]);
                     ctx.beginPath();
                     ctx.arc(
                         cx + distancePixels * Math.cos(angleRad),
